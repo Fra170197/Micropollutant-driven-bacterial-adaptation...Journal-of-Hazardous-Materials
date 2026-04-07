@@ -1,0 +1,1358 @@
+---
+title: "Adapted Microbial Community"
+author: "Francesca Demaria- Fra170197"
+date: "2025-05-28"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+
+```{r}
+library(tidyverse)
+library(phyloseq)
+library(readxl)
+library(ggplot2)
+library(vegan)
+library(ggh4x)
+library(dplyr)
+library(DESeq2)
+library(RColorBrewer)
+library(lattice)
+
+
+```
+
+#Set the path & loading sequence
+```{r}
+path <- "/Users/francesca.demaria@fhnw.ch/Desktop/Final_MBRs_server" 
+list.files(path)
+setwd(path)
+
+
+
+#Phyloseq data
+ps <- readRDS("ps_finalMBRs_2.RDS")
+
+#Metadata_sequencing
+samdf <- read_excel("/Users/francesca.demaria@fhnw.ch/Desktop/Final_MBRs_server/df_Fra.xlsx")
+sam_df <- as.data.frame(samdf)
+rownames(sam_df) <- sam_df$identification
+
+
+#Metadata_degradation
+HPLC <- read_excel("/Users/francesca.demaria@fhnw.ch/Desktop/Final_MBRs_server/mbr_degradation_final.xlsx")
+
+HPLCmod <- HPLC %>%
+  pivot_longer(
+    cols = c(Ibuprofen, Enalapril, Caffeine, Paracetamol, Atenolol), # the columns to melt
+    names_to = "Substrate",     # new column with substrate names
+    values_to = "Degradation"   # new column with the values
+  )
+
+
+# Re‐level 'group' so it plots as A, B, C (instead of alphabetical)
+HPLCmod$time_point <- factor(HPLCmod$time_point, levels = c("0", "7", "16", "23", "29","36", "42", "55", "62", "73","76", "84", "96", "104","111", "119", "126", "132", "140" ))
+
+
+#Enzyme file
+enzyme_species <- read_excel("/Users/francesca.demaria@fhnw.ch/Desktop/Final_MBRs_server/BiodegradationEnzymesCandidades.xlsx", sheet = 4)
+
+enzyme <- read_excel("/Users/francesca.demaria@fhnw.ch/Desktop/Final_MBRs_server/BiodegradationEnzymesCandidades.xlsx", sheet = "normalised")
+
+```
+
+# Community Dynamics
+### Make some dataframe with the metadata to filter out and display the data_frame with the genus that are present more than 5 % relative abundance(df_final) and the data_frame(df_absolute) with no filtering
+```{r}
+# Substitute the sequence with OTU, do not run it if you would like to know which sequence corresponds to each OTU
+taxa_names(ps) <- paste0("OTU", seq(ntaxa(ps)))
+
+
+ps_rel <- transform_sample_counts(ps, function(x) x / sum(x) )
+relab_threshold <- 0.05
+ps_relab <- filter_taxa(ps_rel, function(x) !(sum(x < relab_threshold) == length(x)), TRUE)
+ntaxa(ps)
+ntaxa(ps_relab)
+
+
+# Dataframe with 1335 different Genus
+df_absolute <- psmelt(ps_rel)
+
+df_absolute$time_point = gsub('Day ', '', df_absolute$time_point)
+df_absolute$time_point <- as.numeric(df_absolute$time_point)
+
+# Dataframe with 52 different Genus
+ps_relative <- transform_sample_counts(ps_relab, function(x)  x / sum(x))
+df_final <- psmelt(ps_relative)
+
+
+# Adjust the dataframe
+df_final$time_point = gsub('Day ', '', df_final$time_point)
+df_final$time_point <- as.factor(df_final$time_point)
+
+
+
+#to filter out the sequence unknonw and knowinf it as well 
+df_absolute$Genus <-  ifelse(is.na(df_absolute$Genus), "none", df_absolute$Genus )
+
+
+ps_total_agg <- tax_glom(ps, "Genus")
+ntaxa(ps_total_agg)
+df_final_agg <- psmelt(ps_total_agg )
+
+
+#Shorthen the name of a Genus
+df_final= df_final%>%
+mutate(Genus= if_else(Genus == "Burkholderia-Caballeronia-Paraburkholderia", "Burkholderia", Genus))
+```
+
+
+### Color for the relative abundance that are reproducible and random instead of the predefined
+```{r}
+
+color <- c("#DEEADC","#D79DD6","#D3C7E1","#DD52A2","tomato2","#A0CF6D", "#DD7283","deepskyblue4","#BBE2B1", "#8A45E3", "#60DC99", "#E2CE54", "#CBEC46", "#E2D592", "#9EA59B", "#67DECC","#847CDC", "#756A7E", "#75A4DF", "#CC71DD", "#69E55D", "#E48141", "#E5ADA2", "darkorange4", "lightblue4", "thistle1", "salmon2", "violet", "tan", "lightpink4", "darkgoldenrod2","#89D3E0" , "bisque1", "paleturquoise4", "seashell2")
+
+```
+
+
+#FIGURE1
+##FIGURE 1: Adaptation Phase a.removal efficiency
+```{r}
+# a. Degradation plot 
+HPLCmod %>%
+  filter (time_point %in% c("0", "7", "16", "23", "29","36", "42", "55", "62", "73")) %>%
+  ggplot() +
+  geom_point(aes(x= time_point, y= Degradation), size = 3) +
+  ylim(-10, 125)+
+  geom_hline(yintercept=100, linetype="dashed", color = "darkgreen")+
+  geom_line(aes(x= time_point, y= Degradation,group=Substrate),color="grey")+
+  facet_grid(mbr~Substrate)+
+  theme_bw() +
+  theme(strip.text = element_text(size = 14), axis.title = element_text(size=14))+
+  labs(y="Removal Efficiency [%]")+ theme(axis.text.x = element_text(angle = -90, hjust = 0, vjust=0.5, size=14))+
+  theme(axis.text.y = element_text( size=14))+
+  labs(x="Day")
+```
+
+##FIGURE 1: Adaptation Phase b.relative abundance
+```{r}
+# b. Relative abundance plot 
+df_final%>%
+  filter(time_point %in% c(0, 7, 16, 23, 29, 36, 42, 55, 62, 73)) %>%
+  ggplot(aes_string(x = "time_point", y = "Abundance", fill="Genus" )) +
+  geom_bar(stat = "identity", position = "stack", col= "black") +
+  theme_bw()+
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))+
+  theme(legend.position = "bottom")+
+  ylab("Relative abundance") +
+  scale_fill_manual(values = color)+
+  facet_grid("mbr")+
+  xlab("Day")
+```
+
+##FIGURE 1: Adaptation Phase c.NMDS
+```{r}
+# c.NMDS 
+ps@sam_data$time_point <- gsub("Day ", "",ps@sam_data$time_point)
+
+ps_NMDS_adaptation <- subset_samples (ps,time_point %in% c("0", "07", "16", "23", "29","36", "42", "55", "62", "73"))
+
+
+#1.allow the order of the color numerically
+ps_NMDS_adaptation@sam_data$time_point <-as.numeric(ps_NMDS_adaptation@sam_data$time_point)
+
+ps_NMDS_adaptation@sam_data$time_point  <- as.factor(ps_NMDS_adaptation@sam_data$time_point )
+
+#2.calculate the distances
+mds_whole <- ps_NMDS_adaptation@otu_table %>%
+  as.data.frame()%>%
+  metaMDS(., 
+          distance = "bray", # trace = F silences the output
+          k = 2, ## number of dimensions to reduce to
+          try = 20, ## number of random starts to try
+          autotransform = FALSE) ## best not to use
+
+
+mds_whole_res1_ad <- ps_NMDS_adaptation@sam_data %>%
+  as.tibble() %>%
+  bind_cols(as_tibble(scores(mds_whole, display = "sites")))
+
+
+ #3.NMDS plot
+mds_whole_res1_ad$mbr <- as.character(mds_whole_res1_ad$mbr)
+
+color_NMDS<- c("#89D3E0","#D79DD6","#D3C7E1","#DD52A2","tomato2","#A0CF6D", "#DD7283","deepskyblue4","darkgoldenrod2", "darkorange4")
+
+
+ mds_whole_res1_ad %>% 
+ggplot(aes(y = NMDS1, x = NMDS2, color = time_point, shape=mbr, group=mbr))+
+ #facet_wrap(ps_NMDS_sub@sam_data$mbr)+
+  #scale_colour_brewer(palette="Set2" )+
+  scale_color_manual(values = color_NMDS)+  
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14))+
+   labs(color = "Day")+
+  geom_point(size= 8)
+```
+
+## FIGURE 1: Shannon diversity
+```{r}
+# d.Shannon diversity index 
+#1. Change the data_frame
+ps@sam_data$time_point <- as.factor(ps@sam_data$time_point)
+
+ps@sam_data$time_point <- gsub("Day ", "", ps@sam_data$time_point)
+
+#2. Select the time point among the ones we have
+ps_richness_subset <- subset_samples (ps, time_point %in% c("0", "07", "16", "23", "29","36", "42", "55", "62", "73"))
+
+
+#3. Make and change the data.frame
+rich <- as.data.frame(estimate_richness(ps_richness_subset,  measures= "Shannon"))
+
+rich$Number <- rownames(rich)
+rich$Name<- rownames(rich)
+
+data <- sample_data(ps)
+data <- as_tibble(data)
+rownames(data) <- NULL
+rownames(rich) <- NULL
+
+#4. Merge the two dataframe
+observed <- merge(data,rich, by.x="identification", by.y="Name")
+
+#5. Order correctly
+observed$time_point <- as.numeric(observed$time_point)
+observed$time_point <- as.factor(observed$time_point) 
+observed$time_point <- as.character(observed$time_point) 
+
+
+#6. Change the time point into numbers
+ observed$time_point <- as.numeric(observed$time_point)
+ 
+#7. plot 
+observed %>%
+ filter(Gradient=="0")%>%
+ggplot(aes(x =time_point, y = Shannon, shape=as.character(mbr))) +
+  geom_point(size= 3)+
+  #geom_line(aes(group=mbr), size = 1)+
+  theme(axis.text.x = element_text(angle = -45, hjust = 0, vjust=0.5, size=9))+
+  scale_colour_brewer(palette="PuOr" )+
+  labs(x = "Day", y = "Shannon Index", shape = "Gradient", color="MBR")+
+   geom_smooth(method = "lm", aes(group = mbr), se = FALSE, linetype = "dashed") +  
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14))+
+  theme()
+
+
+```
+
+#FIGURE 2
+##FIGURE 2: Stress and Recovery A.removal efficiency
+```{r}
+# a. Degradation plot 
+#1. Stress
+HPLCmod %>%
+  filter (time_point %in% c("76", "84", "96", "104")) %>% 
+  ggplot() +
+  geom_point(aes(x= time_point, y= Degradation),  size = 3) +
+  ylim(-10, 125)+
+  geom_hline(yintercept=100, linetype="dashed", color = "darkgreen")+
+  geom_line(aes(x= time_point, y= Degradation,group=Substrate),color="grey")+
+  facet_grid(mbr~Substrate)+
+  theme_bw() +
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))+
+  theme(strip.text = element_text(size = 14))+
+  theme(strip.text = element_text(size = 14) )+
+  labs(y="Removal Efficiency [%]")+ theme(axis.text.x = element_text(angle = -90, hjust = 0, vjust=0.5))+
+  labs(x="Day")
+
+#2. Recovery
+HPLCmod %>%
+  filter (time_point %in% c("111", "119", "126", "132", "140")) %>% 
+  ggplot() +
+  geom_point(aes(x= time_point, y= Degradation), size = 3) +
+  ylim(-10, 125)+
+  geom_hline(yintercept=100, linetype="dashed", color = "darkgreen")+
+  geom_line(aes(x= time_point, y= Degradation,group=Substrate),color="grey")+
+  facet_grid(mbr~Substrate)+
+  theme_bw() +
+    theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))+
+  theme(strip.text = element_text(size = 14))+
+  theme(strip.text = element_text(size = 14) )+
+  theme(strip.text = element_text(size = 14))+
+  labs(y="Removal Efficiency [%]")+ theme(axis.text.x = element_text(angle = -90, hjust = 0, vjust=0.5))+
+  labs(x="Day")
+```
+
+##FIGURE 2: Stress and Recovery b. relatve abundance
+```{r}
+# b. Relative abundance plot 
+#1. Stress
+df_final%>%
+  filter(time_point %in% c("76", "84", "96", "104")) %>%
+  ggplot(aes_string(x = "time_point", y = "Abundance", fill="Genus"))+
+  geom_bar(stat = "identity", position = "stack", col= "black") +
+  theme_bw()+
+    theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))+
+  theme(strip.text = element_text(size = 14))+
+  theme(strip.text = element_text(size = 14) )+
+  ylab("Relative abundance") +
+  scale_fill_manual(values = color)+
+  facet_grid("mbr")+
+  theme(legend.position = "none")+
+  xlab("Day")
+
+
+
+#2. Recovery
+df_final%>%
+  filter(time_point %in% c("111", "119", "126", "132", "140")) %>%
+  ggplot(aes_string(x = "time_point", y = "Abundance", fill="Genus" )) +
+  geom_bar(stat = "identity", position = "stack", col= "black") +
+  theme_bw()+
+    theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))+
+  theme(strip.text = element_text(size = 14))+
+  theme(strip.text = element_text(size = 14) )+
+  theme(strip.text = element_text(size = 14))+
+  ylab("Relative abundance") +
+  scale_fill_manual(values = color)+
+  facet_grid("mbr")+
+  theme(legend.position = "none")+
+  xlab("Day")
+```
+
+
+## FIGURE 2: d.Adaptation, Stress, Recovery NMDS 
+```{r}
+#1. Make the data_frame correct
+ps@sam_data$time_point <- gsub("Day ","",ps@sam_data$time_point)
+
+ps_NMDS_all <- subset_samples (ps,time_point %in% c("0", "07", "16", "23", "29","36", "42", "55", "62", "73","76", "84", "96", "104","111", "119", "126", "132", "140" ))
+
+#2.Change the Gradient values and the Day title
+ps_NMDS_all@sam_data$Gradient <- ifelse(ps_NMDS_all@sam_data$Gradient == "0", as.character("Adaptation"),ifelse(ps_NMDS_all@sam_data$Gradient =="1", "Stress", "Recovery"))
+
+
+#3. allow the order of the color numerically
+ps_NMDS_all@sam_data$time_point <-as.numeric(ps_NMDS_all@sam_data$time_point)
+ps_NMDS_all@sam_data$time_point  <- as.factor(ps_NMDS_all@sam_data$time_point )
+
+
+# 3.Make the distance Matrix
+mds_whole_all <- ps_NMDS_all@otu_table %>%
+  as.data.frame()%>%
+  metaMDS(., 
+          distance = "bray", # trace = F silences the output
+          k = 2, ## number of dimensions to reduce to
+          try = 20, ## number of random starts to try
+          autotransform = FALSE) ## best not to use
+
+
+mds_whole_res_all <- ps_NMDS_all@sam_data %>%
+  as.tibble() %>%
+  bind_cols(as_tibble(scores(mds_whole_all, display = "sites")))
+
+# Convert 'Priority' column to an ordered factor
+mds_whole_res_all$Gradient <- factor(mds_whole_res_all$Gradient, levels = c("Adaptation", "Stress", "Recovery"), ordered = TRUE)
+
+
+#NMDS1 
+mds_whole_res_all %>% 
+  ggplot(aes(y = NMDS1, x = NMDS2, color = Gradient)) +
+  geom_path(aes(color = Gradient), 
+            arrow = arrow(type = "closed", length = unit(0.1, "inches")), 
+            size = 1, lineend = "round") +
+  facet_wrap(~ps_NMDS_all@sam_data$mbr) +
+  scale_color_manual(values = c( "#999999","#66FFCC", "#FF6666")) +
+  geom_point() +
+  theme_bw()+ 
+    theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size= 14))
+
+
+
+```
+
+#FIGURE 3
+## FIGURE 3: a. Enzyme
+```{r}
+# a. Genes attributed to each MAGs
+#Color Substance
+
+# color_coded
+fill_colors <- c(
+  Caffeine    = "#8FBC8F",
+  Paracetamol = "#CD5C5C",
+  Atenolol    = "dodgerblue3"
+)
+
+# 1. Adjust the data_frame
+df_tidy_species <- enzyme_species %>%
+  pivot_longer(
+    cols      = Cdh:HpaBC,          
+    names_to  = "gene",             
+    values_to = "count"           
+  )
+
+# 2. Build a lookup of which substance degrades which gene:
+substance_map <- tribble(
+  ~gene,   ~substance,
+  "Cdh",    "Caffeine",
+  "NdmA",   "Caffeine",
+  "NdmB",   "Caffeine",
+  "NdmC",   "Caffeine",
+  "IpfD",   "Caffeine",
+  "Xdh",    "Caffeine",
+  "AmpA",   "Paracetamol",
+  "ChqB",   "Paracetamol",
+  "LinE",   "Paracetamol",
+  "SadB*",  "Paracetamol",
+  "IpfF",   "Ibuprofen",
+  "IpfA",   "Ibuprofen",
+  "HpaD",   "Atenolol",
+  "HpaBC",  "Atenolol"
+)
+
+
+# 3. Join it on:
+df_tidy_species <- df_tidy_species %>%
+  left_join(substance_map, by = "gene")
+
+
+# 4. Filter out the count that are 0
+df_tidy_species_fl <- df_tidy_species %>% 
+  filter(count > 0)
+
+# 5. Plot
+df_tidy_species_fl%>%
+ggplot( aes(x=gene, y = Genus)) +
+  geom_tile(aes(fill = substance, alpha = count),
+            colour = "white", height = 0.8) +
+  scale_fill_manual(values = fill_colors) +
+  scale_alpha_continuous(
+    range  = c(0.2, 1),        # 0.2 for count = 1, up to 1 for max(count)
+    limits = c(1,   NA),       # force the lower bound at 1
+    oob    = scales::squish,   # anything <1 will be mapped to the 0.2 alpha
+    name   = "Count"
+  )+
+  facet_nested(
+    rows  = vars(MBR),
+    cols  = vars(substance, time),
+    scales = "free", space = "free"
+  ) +
+  labs(
+    x = "",
+    y = "Genus",
+    fill = "Substance"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    # light grey panel background
+    panel.background   = element_rect(fill = "grey90", colour = NA),
+    plot.background    = element_rect(fill = "grey95", colour = NA),
+    # strip tweaks
+    strip.background   = element_blank(),
+    strip.placement    = "outside",
+    # rotate time labels
+    axis.text.x        = element_text(angle = 90, vjust = 0.5),
+    # remove grid lines
+    panel.grid         = element_blank()
+  )
+```
+
+## FIGURE 3: b. NMDS HvsL
+```{r}
+### HPLC corrected:
+# HPLC modified correctly
+HPLCmod2<- HPLCmod %>%
+  pivot_wider(
+    names_from = Substrate,
+    values_from = Degradation,
+    values_fn = mean   # or .x[1] if you're sure there's no ambiguity
+  )
+# low degradation data frame
+df_fl_HPLC<- HPLCmod2 %>%
+  filter(Atenolol <= 99  | Enalapril <= 99)
+
+df_fl_HPLC$deg <-paste("L ")
+
+# high degradation data frame
+df_fh_HPLC <- HPLCmod2 %>%
+  filter( Atenolol >= 99 & Enalapril >= 99)
+
+df_fh_HPLC$deg <-paste("H")
+
+
+# Merge 
+filtered_samples <- rbind(df_fh_HPLC, df_fl_HPLC)
+
+
+# b. NMDS in function of degradation, low and high 
+#1.select the time point among the ones  have
+ps_NMDS <- subset_samples (ps, !time_point %in% c("87"))
+ps_NMDS@sam_data$time_point <- gsub("Day ", "",ps_NMDS@sam_data$time_point)
+
+#2.to change the value in a column
+ps_NMDS@sam_data$Gradient <- ifelse(ps_NMDS@sam_data$Gradient == 0, as.character("100 mg (1)"),ifelse(ps_NMDS@sam_data$Gradient == 1, "1 mg", "100 mg (2)"))
+
+
+#3.allow the order of the color numerically
+ps_NMDS@sam_data$time_point <-as.numeric(ps_NMDS@sam_data$time_point)
+ps_NMDS@sam_data$time_point  <- as.factor(ps_NMDS@sam_data$time_point )
+
+#4.calculate the distances
+mds_whole <- ps_NMDS@otu_table %>%
+  as.data.frame()%>%
+  metaMDS(., 
+          distance = "bray", # trace = F silences the output
+          k = 2, ## number of dimensions to reduce to
+          try = 20, ## number of random starts to try
+          autotransform = FALSE) ## best not to use
+
+
+mds_whole_res1 <- ps_NMDS@sam_data %>%
+  as.tibble() %>%
+  bind_cols(as_tibble(scores(mds_whole, display = "sites")))
+
+
+
+NMDS_hl <-merge(filtered_samples, mds_whole_res1, by = c("time_point", "mbr")) 
+
+NMDS_hl$mbr <- as.character(NMDS_hl$mbr )
+
+#5.make the plot
+NMDS_hl %>% 
+  ggplot(aes(x = NMDS2, y = NMDS1))+
+  #geom_polygon(aes(x=NMDS1,y=NMDS2,fill=Gradient,group=Gradient),alpha=0.30, geom = "polygon")+
+  geom_point(size = 7, aes( color=deg, shape = mbr))+
+  #stat_ellipse(aes(fill = Gradient), geom = "polygon", alpha = 0.3)+  
+    scale_color_manual(values = c( "#99CCFF", "#FF9999"))+
+  labs(x = "NMDS2", colour = "time_point", y = "NMDS1", shape = "MBR")  +
+  theme_bw()+
+  theme (axis.title.x = element_text(size = 20),  # Increase x-axis title font size
+        axis.title.y = element_text(size = 20),  # Increase y-axis title font size
+        axis.text.x = element_text(size = 20),   # Increase x-axis tick marks font size
+        axis.text.y = element_text(size = 20))    # Increase y-axis tick marks font siz
+  #facet_wrap(ps_NMDS_sub@sam_data$mbr)
+```
+
+## FIGURE 3: c.Shannon index
+```{r}
+## c: Shannon diversity plot, wilcox test and t test to compare H and L degradation
+ps_richness <- subset_samples (ps, time_point !="Day 87")
+ps_richness@sam_data$time_point <- as.factor(ps_richness@sam_data$time_point)
+ps_richness@sam_data$time_point <- gsub("Day ", "", ps_richness@sam_data$time_point)
+
+#1.select the time point among the ones we have
+ps_richness_subset <- subset_samples (ps_richness, time_point %in% c("0", "07", "16", "23", "29", "36", "42", "55", "62", "73", "76", "84", "96", "104", "111", "119", "126", "132", "140"))
+
+#2.make a columns
+ps_richness_subset@sam_data$Gradient <- ifelse(ps_richness_subset@sam_data$Gradient == 0, as.character("100 mg (1)"),ifelse(ps_richness_subset@sam_data$Gradient == 1, "1 mg", "100 mg (2)"))
+
+#3.make and change the data.frame
+rich <- as.data.frame(estimate_richness(ps_richness_subset,  measures= "Shannon"))
+
+rich$Number <- rownames(rich)
+rich$Name<- rownames(rich)
+
+data <- sample_data(ps_richness)
+data <- as_tibble(data)
+rownames(data) <- NULL
+rownames(rich) <- NULL
+
+#4.Merge the two dataframe
+observed <- merge(data,rich, by.x="identification", by.y="Name")
+
+#5.order correctly
+observed$time_point <- as.numeric(observed$time_point)
+observed$time_point <- as.factor(observed$time_point) 
+observed$time_point <- as.character(observed$time_point) 
+
+Shannon_hl <-merge(observed, filtered_samples, by = c("time_point", "mbr")) 
+
+#6.PLOT
+Shannon_hl %>%
+  ggplot(aes(x = deg, y = Shannon, fill = deg)) +
+  geom_violin(trim = FALSE) +
+  geom_boxplot(width = 0.1, fill = "white", outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.5, size = 1) +
+  labs(title = "",
+       x = "Condition (L vs H)",
+       y = "Shannon index") +
+  theme_minimal() +
+  theme(legend.position = "none") +
+  scale_fill_manual(values = c("#99CCFF", "#FF9999")) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 14),
+        axis.text.y = element_text(size = 14))
+
+# Perform wilcox-tests for pairwise comparisons
+wilcox.test_results <- wilcox.test(Shannon ~ deg, data = Shannon_hl)$p.value
+
+
+# Print the wilcox-values
+wilcox.test_results
+
+# Determine significance levels based on p-values
+significance_levels_wt <- sapply(wilcox.test_results, function(p) {
+  if (p < 0.001) {
+    return("***")
+  } else if (p < 0.01) {
+    return("**")
+  } else if (p < 0.05) {
+    return("*")
+  } else {
+    return("ns")
+  }
+})
+
+print(significance_levels_wt)
+```
+
+## FIGURE 3: Deseq 99% HvsL
+```{r}
+#d. DESEQ
+#1.Merge by species level
+ps_agg <- tax_glom(ps, taxrank = "Species")
+
+
+HPLCmod2<- HPLCmod %>%
+  pivot_wider(
+    names_from = Substrate,
+    values_from = Degradation,
+    values_fn = mean   # or .x[1] if you're sure there's no ambiguity
+  )
+
+
+HPLCmod2$tpmbr <- paste(as.character(HPLCmod2$time_point), as.character(HPLCmod2$mbr), sep="-")
+
+# low degradation data frame
+df_fl_HPLC<- HPLCmod2 %>%
+  filter(Atenolol <= 99  | Enalapril <= 99)
+
+df_fl_HPLC$deg <-paste("L ")
+
+
+
+
+# Change column name
+ps_agg@sam_data$time_point <- gsub("Day ", "", ps_agg@sam_data$time_point)
+ps_agg@sam_data$time_point <- as.numeric(ps_agg@sam_data$time_point)
+sample_data(ps_agg)$tpmbr <- paste(as.character(sample_data(ps_agg)$time_point), as.character(sample_data(ps_agg)$mbr), sep="-")
+
+filtered_physeq_l <-subset_samples(ps_agg,tpmbr %in% df_fl_HPLC$tpmbr)
+
+sample_data(filtered_physeq_l )$deg_ef <- "L"
+
+
+# high degradation dataframe
+df_fh_HPLC <- HPLCmod2 %>%
+  filter( Atenolol >= 99 & Enalapril >= 99)
+
+filtered_physeq_h <- ps_agg %>%
+  subset_samples(tpmbr %in% df_fh_HPLC$tpmbr)
+
+sample_data(filtered_physeq_h)$deg_ef <- "H"
+
+# Merge the two phyloseq
+ps_final_deseq <- merge_phyloseq(filtered_physeq_l, filtered_physeq_h )
+
+#start deseq
+diagdds = phyloseq_to_deseq2(ps_final_deseq, ~deg_ef)
+
+# Calculate geometric means prior to estimate size factors
+gm_mean = function(x, na.rm = TRUE){
+    exp(sum(log(x[x > 0]), na.rm = na.rm) / length(x))
+}
+geoMeans = apply(counts(diagdds), 1, gm_mean)
+diagdds = estimateSizeFactors(diagdds, geoMeans = geoMeans)
+diagdds = DESeq(diagdds, test="Wald", fitType="parametric")
+
+ 
+# The following omits the p-values. 
+res = results(diagdds, cooksCutoff = FALSE, contrast =c("deg_ef", "H", "L"))
+alpha = 0.01
+sigtab = res[which(res$padj < alpha), ]
+
+#plot with notmalized count
+plotMA(res, ylim=c(-1,1))
+
+                       
+# Add taxonomic labels for plotting
+sigtab = cbind(as(sigtab, "data.frame"), as(tax_table(ps_final_deseq)[rownames(sigtab), ], "matrix"))
+head(sigtab)
+
+#to check the order
+resultsNames(diagdds)
+ 
+ 
+#Inpsect the OTUs that were significantly different between the two sample.The following makes a nice ggplot2 summary of the results.
+x = tapply(sigtab$log2FoldChange, sigtab$Phylum, function(x) max(x))
+x = sort(x, TRUE)
+sigtab$Phylum = factor(as.character(sigtab$Phylum), levels=names(x))
+
+# Genus order
+x = tapply(sigtab$log2FoldChange, sigtab$Genus, function(x) max(x))
+x = sort(x, TRUE)
+sigtab$Genus = factor(as.character(sigtab$Genus), levels=names(x))
+
+#plot
+sigtab %>%
+  filter(Genus != "NA") %>%
+  #filter(log2FoldChange > 10) %>%
+  ggplot(aes(y=log2FoldChange, x=Genus, color= log2FoldChange >0)) +
+  geom_point(size=3)+
+  scale_color_manual(values = c("TRUE" = "#99CCFF","FALSE" =  "#FF9999")) +
+  theme(axis.text.x = element_text(angle = -90, hjust = 0, vjust=0.5))+
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))
+```
+
+## FIGURE 4: Scaled-upR7 L MBr
+```{r}
+
+# Load data from the third sheet (Sheet1)
+df1 <- read_excel("/Users/francesca.demaria@fhnw.ch/Desktop/Final_MBRs_server/data_degradation.xlsx", sheet = "Sheet1")
+
+
+
+# Rename columns: first and last for clarity
+colnames(df1)[1] <- "Compound"
+colnames(df1)[12] <- "Sample"
+
+# Pivot all day columns into long format
+df_long <- df1 %>%
+  pivot_longer(
+    cols = -c(Compound, Sample),
+    names_to = "Day",
+    values_to = "Concentration"
+  ) %>%
+  # Clean concentration values
+  mutate(
+    Concentration = gsub("\\(\\*\\)", "", Concentration),
+    Concentration = gsub("< ", "", Concentration),
+    Concentration = gsub(",", ".", Concentration),
+    Concentration = as.numeric(Concentration)
+  )
+
+#ggplot
+df_long$Day <- as.numeric(df_long$Day)
+
+
+
+# (1) Make sure 'deg' exists as NA
+df_long$Deg <- NA_real_
+
+# 2) Loop over every row
+for (i in seq_len(nrow(df_long))) {
+  # Only compute if this row is an 'outlet'
+  if (df_long$Sample[i] == "Outlet") {
+    tp <- df_long$Day[i]
+    sb <- df_long$Compound[i]
+    
+    # Find the index of the matching inlet
+    inlet_idx <- which(
+      df_long$Day == tp &
+        df_long$Compound  == sb &
+        df_long$Sample     == "Inlet"
+    )
+    
+    # If exactly one inlet match is found, compute deg
+    if (length(inlet_idx) == 1) {
+      inlet_val  <- df_long$Concentration[inlet_idx]
+      outlet_val <- df_long$Concentration[i]
+      
+      # Only divide if inlet_val is nonzero and non‐NA
+      if (!is.na(inlet_val) && inlet_val != 0 &&
+          !is.na(outlet_val)){
+        df_long$Deg[i] <- (100-(outlet_val * 100 / inlet_val))
+      } else {
+        df_long$Deg[i] <- NA
+      }
+    } else {
+      # Either no inlet or multiple inlets found
+      df_long$Deg[i] <- NA
+    }
+  }
+  # If sample == "inlet", leave df$deg[i] as NA
+}
+
+
+#mu5q54
+Date <- tribble(
+  ~Day,   ~Date,
+      1, "13rd January",
+      2, "16th January",
+      3, "20th January",
+      4,"23rd January",
+      5, "27th January",
+      6, "30th January",
+      7, "03rd February",
+      8, "06th February",
+      9,"10th February",
+      10,"13rd February",
+      
+    )
+
+# 4) Join it on:
+df_long <- df_long %>%
+  left_join(Date, by = "Day")
+  
+
+df_long$Date <-factor(df_long$Date, level =c("13rd January",
+                                                "16th January",
+                                                "20th January",
+                                                "23rd January",
+                                                "27th January",
+                                                "30th January",
+                                                "03rd February",
+                                                "06th February",
+                                                "10th February",
+                                                "13rd February"))
+
+
+# Replace df$value < 0 with 0
+df_long$Deg[df_long$Deg < 0] <- 0
+
+
+df_avg<- df_long %>%
+  group_by(Compound) %>%
+  summarize(avg_deg = mean(Deg, na.rm = TRUE)) %>%
+  ungroup()
+
+
+
+color <- c("Ketoprofen" = "darkgoldenrod2", "Nicotine" = "sandybrown","Valsartan" = "coral2", "Acetaminophen" = "dodgerblue4", 
+           "Naproxen"= "red4", "Caffeine" ="cyan4", "Ibuprofen" = "lightskyblue", "Enalapril"= "paleturquoise3", 
+           "Atenolol" ="steelblue3", "Diclofenac" = "midnightblue")
+  
+#Removal efficiency
+df_long <-df_long %>%
+  mutate(Date = case_when(
+    Date == "13rd January" ~ "3",
+    Date == "16th January" ~ "6",
+    Date == "20th January" ~ "10",
+    Date == "23rd January" ~ "13",
+    Date == "27th January" ~ "16",
+    Date == "30th January" ~ "19",
+    Date == "03rd February" ~ "22",
+    Date == "06th February" ~ "25",
+    Date == "10th February" ~ "29",
+    Date == "13rd February" ~ "32",
+    TRUE ~ Date   # keep others as is
+  ))
+
+#Removal efficiency
+df_long <-df_long %>%
+  mutate(Compound = case_when(
+    Compound == "Acetaminophen" ~ "Paracetamol",
+    TRUE ~ Compound   # keep others as is
+  ))
+
+#Removal efficiency
+df_long%>%
+  filter(Sample =="Outlet") %>%
+  filter(Compound %in% c("Ketoprofen", "Nicotine","Valsartan", "Naproxen"))%>%
+  ggplot()+
+  #geom_line(aes(x = as.numeric(Date), y = Deg, color=Compound, group = Compound), size=1.5) + 
+  geom_point(aes(x = as.numeric(Date), y = Deg, color=Compound, group = Compound), size =3)+# 'group = 1' ensures one continuous line
+  labs(y = "Removal efficiency [%]", x="Day")+
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14, angle=45, hjust= 1),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        legend.position = "none",
+       strip.text = element_text(size=14))+
+  scale_color_manual(values = color)+
+  scale_x_continuous(breaks = seq(3, 33, by = 3))+
+  scale_y_continuous(
+    limits = c(-2, 100))+ 
+  facet_grid("Compound")
+  
+  
+#Removal efficiency
+  df_long%>%
+    filter(Sample =="Outlet") %>%
+    filter(Compound %in% c( "Paracetamol", 
+                           "Caffeine", "Ibuprofen", "Enalapril", "Atenolol", "Diclofenac" ))%>%
+    ggplot()+
+    geom_point(aes(x = as.numeric(Date), y = Deg, shape=Compound, group = Compound), size =3)+# 'group = 1' ensures one continuous line
+    labs(y = "Removal efficiency [%]", x="Day")+
+    theme(axis.title = element_text(size=14),
+          axis.text.x = element_text( size=14, angle=45, hjust= 1),
+          axis.text.y = element_text( size=14),
+          legend.text = element_text(size=14),
+          legend.title = element_text(size = 14),
+          legend.position = "none",
+          strip.text = element_text(size=14))+
+    scale_x_continuous(breaks = seq(3, 33, by = 3))+
+  scale_y_continuous(
+    limits = c(-2, 100))+ 
+    facet_grid("Compound")
+  
+
+
+
+```
+
+#Supplement material
+##  S3: Shannon
+```{r}
+
+path <- "/Users/francesca.demaria@fhnw.ch/Desktop/Final_MBRs_server" 
+list.files(path)
+setwd(path)
+
+ps@sam_data$time_point <- as.factor(ps@sam_data$time_point)
+ps@sam_data$time_point <- gsub("Day ", "", ps@sam_data$time_point)
+
+#1. Make and change the data.frame
+rich <- as.data.frame(estimate_richness(ps,  measures= "Shannon"))
+rich$Number <- rownames(rich)
+rich$Name<- rownames(rich)
+
+data <- sample_data(ps)
+data <- as_tibble(data)
+rownames(data) <- NULL
+rownames(rich) <- NULL
+
+#2. Merge the two dataframe
+observed_recovery<- merge(data,rich, by.x="identification", by.y="Name")
+
+#3. Order correctly
+observed_recovery$time_point <- as.numeric(observed_recovery$time_point)
+observed_recovery$time_point <- as.factor(observed_recovery$time_point) 
+observed_recovery$time_point <- as.character(observed_recovery$time_point) 
+
+
+#4. Change the time point into numbers
+ observed_recovery$time_point <- as.numeric(observed_recovery$time_point)
+ 
+#5. plot 
+observed_recovery %>%
+ggplot(aes(x =time_point, y = Shannon, shape=as.character(mbr))) +
+  geom_point(size= 3)+
+  #geom_line(aes(group=mbr), size = 1)+
+  theme(axis.text.x = element_text(angle = -45, hjust = 0, vjust=0.5, size=9))+
+  scale_colour_brewer(palette="PuOr" )+
+  labs(x = "Day", y = "Shannon Index", shape = "Gradient", color="MBR")+
+   geom_smooth(method = "lm", aes(group = mbr), se = FALSE, linetype = "dashed") +  
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14))+
+  theme()
+
+#6. filter
+observed_recovery <- observed_recovery%>%
+  subset(Gradient ==3)
+
+#7.Perform t-tests for pairwise comparisons
+t_test_results <- list(
+  vs_4 = t.test(Shannon ~ mbr, data = subset(observed_recovery, mbr %in% c("1", "4")))$p.value,
+  vs_6 = t.test(Shannon ~ mbr, data = subset(observed_recovery, mbr %in% c("1", "6")))$p.value,
+  vs_5 = t.test(Shannon ~ mbr, data = subset(observed_recovery, mbr %in% c("1", "5")))$p.value,
+  vs_3 = t.test(Shannon ~ mbr, data = subset(observed_recovery, mbr %in% c("1", "3")))$p.value,
+  vs_2 = t.test(Shannon ~ mbr, data = subset(observed_recovery, mbr %in% c("1", "2")))$p.value
+)
+
+#7. Print the p-values
+t_test_results
+
+#8. Determine significance levels based on p-values
+significance_levels <- sapply(t_test_results, function(p) {
+  if (p < 0.001) {
+    return("***")
+  } else if (p < 0.01) {
+    return("**")
+  } else if (p < 0.05) {
+    return("*")
+  } else {
+    return("ns")
+  }
+})
+
+#8.Print the significance levels
+significance_levels
+
+#9.Define custom y-positions to avoid overlap
+custom_y_positions <- c(4, 4.2, 4.4, 4.6, 4.8, 5) # Adjust these values as needed
+observed_recovery$mbr <- as.character(observed_recovery$mbr)
+
+
+
+#10. Create a boxplot using ggplot2
+b<-ggplot(observed_recovery, aes(x = mbr, y = Shannon, group = mbr, fill = mbr)) +
+  geom_boxplot() +
+  labs(title = "mbrs vs shannon gradient 3", x = "mbr", y = "Shannon") +
+  theme_minimal()+
+  scale_fill_brewer(palette = "Set2")+
+   theme(
+   axis.title.x = element_blank(),
+   axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    plot.title = element_blank(),
+    legend.position = "none")
+  
+
+
+```
+
+
+## S4 Enzyme
+```{r}
+
+# 1. Adjust the data_frame
+enzyme_upd <- enzyme %>%
+pivot_longer(!c(MBR, time), names_to = "Enzyme", values_to = "Hit")
+
+
+# 2. Build a lookup of which substance degrades which gene:
+substance_map_1 <- tribble(
+  ~Enzyme,   ~substance,
+  "Caffeine dehydrogenase subunit Gamma",    "Caffeine",
+  "Methylxanthine N1-demethylase",   "Caffeine",
+  "Methylxanthine N3-demethylase",   "Caffeine",
+  "Methylxanthine N7-Demethylase",   "Caffeine",
+  "Thiolase/acyl transferase",   "Caffeine",
+  "Xanthine oxidase",    "Caffeine",
+  "Aryl-amidase",   "Paracetamol",
+  "Hydroxyquinol 1,2-dioxygenase",   "Paracetamol",
+  "Hydroquinone 1,2-dioxygenase large subunit",   "Paracetamol",
+  "Flavin-dependent monooxygenase",  "Paracetamol",
+  "Ibuprofen CoA ligase",   "Ibuprofen",
+  "Ibuprofen-CoA dioxygenases and related enzymes",   "Ibuprofen",
+  "3,4-dihydroxyphenylacetate 2,3-dioxygenase",   "Atenolol",
+  "4-hydroxybenzoate 3-monooxygenase",  "Atenolol",
+  "α-Ketoglutarate dependent 2,4-dichlorophenoxyacetate dioxygenase", "Atenolol",
+  "Amidohydrolase", "Atenolol",
+  "Cytochrome P450 monooxygenase", "Diclofenac"
+)
+
+
+
+color <- c("Caffeine dehydrogenase subunit Gamma" =  "#8FBC8F",
+  "Methylxanthine N1-demethylase" =  "chartreuse4",
+  "Methylxanthine N3-demethylase" =  "darkolivegreen",
+  "Methylxanthine N7-Demethylase" =   "darkolivegreen1",
+  "Thiolase/acyl transferase" = "darkseagreen1",
+  "Xanthine oxidase" =  "lightgreen",
+  "Aryl-amidase" =   "tomato3",
+  "Hydroxyquinol 1,2-dioxygenase"=  "tomato",
+  "Hydroquinone 1,2-dioxygenase large subunit" =   "tomato4",
+  "Flavin-dependent monooxygenase" = "indianred1",
+  "3,4-dihydroxyphenylacetate 2,3-dioxygenase" =  "lightskyblue1",
+ "4-hydroxybenzoate 3-monooxygenase" =   "dodgerblue3",
+  "α-Ketoglutarate dependent 2,4-dichlorophenoxyacetate dioxygenase" = "darkblue",
+  "Ibuprofen CoA ligase"  =  "goldenrod1",
+  "Ibuprofen-CoA dioxygenases and related enzymes" = "lightgoldenrod"
+ )
+
+
+
+
+enzyme_upd$Enzyme <- factor(enzyme_upd$Enzyme , level = c("Caffeine dehydrogenase subunit Gamma",	"Methylxanthine N1-demethylase",	"Methylxanthine N3-demethylase",	"Methylxanthine N7-Demethylase",	"Thiolase/acyl transferase",	"Xanthine oxidase",	"Aryl-amidase",	"Hydroxyquinol 1,2-dioxygenase" , "Hydroquinone 1,2-dioxygenase large subunit",	"Flavin-dependent monooxygenase","Ibuprofen CoA ligase",	"Ibuprofen-CoA dioxygenases and related enzymes",	"Amidohydrolase",	"3,4-dihydroxyphenylacetate 2,3-dioxygenase",	"4-hydroxybenzoate 3-monooxygenase",	"α-Ketoglutarate dependent 2,4-dichlorophenoxyacetate dioxygenase",	"Cytochrome P450 monooxygenase"))
+
+enzyme_upd$time <- factor(enzyme_upd$time, level = c("36", "104", "136"))
+
+enzyme_upd %>%
+  filter(time != 62) %>%
+ggplot(aes (x= time, y = Hit, fill = Enzyme)) +
+  geom_bar(stat = "identity", position ="dodge")  +  
+  labs(x = "Day", y = "Hit", fill = "Enzyme") +
+  theme_minimal() +
+  scale_fill_manual(values = color)+
+  theme_bw()+
+        theme(axis.title = element_text(size=14),
+        axis.text.y = element_text( size=14),
+        axis.text.x = element_text(angle = 45, hjust = 1, size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))+
+  theme(strip.text = element_text(size = 14))+
+  theme(strip.text = element_text(size = 14) )+
+  theme(strip.text = element_text(size = 14))+
+  facet_grid("MBR")# Rotate labe
+
+
+```
+
+## S5: Deseq 70%
+```{r}
+#d. Deseq
+
+ps_agg <- tax_glom(ps, taxrank = "Species")
+
+
+HPLCmod2$tpmbr <- paste(as.character(HPLCmod2$time_point), as.character(HPLCmod2$mbr), sep="-")
+
+
+# low degradation data frame
+df_fl_HPLC<- HPLCmod2 %>%
+  filter( Atenolol <= 70  | Enalapril <= 70)
+
+
+
+# Change column name
+ps_agg@sam_data$time_point <- gsub("Day ", "", ps_agg@sam_data$time_point)
+ps_agg@sam_data$time_point <- as.numeric(ps_agg@sam_data$time_point)
+sample_data(ps_agg)$tpmbr <- paste(as.character(sample_data(ps_agg)$time_point), as.character(sample_data(ps_agg)$mbr), sep="-")
+
+
+#phyloseq low degradation efficiency
+filtered_physeq_l <-subset_samples(ps_agg,tpmbr %in% df_fl_HPLC$tpmbr)
+sample_data(filtered_physeq_l )$deg_ef <- "L"
+
+# high degradation data frame
+df_fh_HPLC <- HPLCmod2 %>%
+  filter( Atenolol >= 99 & Enalapril >= 99)
+
+
+#test <- psmelt(ps)
+
+filtered_physeq_h <- ps_agg %>%
+  subset_samples(tpmbr %in% HPLCmod2$tpmbr)
+sample_data(filtered_physeq_h)$deg_ef <- "H"
+
+
+# Merge the two phyloseq
+ps_final_deseq <- merge_phyloseq(filtered_physeq_l, filtered_physeq_h )
+
+#df_sub_final_deseq <- psmelt(ps_final_deseq)
+
+#start deseq
+diagdds = phyloseq_to_deseq2(ps_final_deseq, ~deg_ef)
+
+# Calculate geometric means prior to estimate size factors
+gm_mean = function(x, na.rm = TRUE){
+    exp(sum(log(x[x > 0]), na.rm = na.rm) / length(x))
+}
+geoMeans = apply(counts(diagdds), 1, gm_mean)
+diagdds = estimateSizeFactors(diagdds, geoMeans = geoMeans)
+diagdds = DESeq(diagdds, test="Wald", fitType="parametric")
+
+ 
+# The following omits the p-values. 
+res = results(diagdds, cooksCutoff = FALSE, contrast =c("deg_ef", "H", "L"))
+alpha = 0.01
+sigtab = res[which(res$padj < alpha), ]
+
+#plot with notmalized count
+plotMA(res, ylim=c(-1,1))
+
+                       
+# Add taxonomic labels for plotting
+sigtab = cbind(as(sigtab, "data.frame"), as(tax_table(ps_final_deseq)[rownames(sigtab), ], "matrix"))
+head(sigtab)
+
+#to check the order
+resultsNames(diagdds)
+ 
+ 
+#Inpsect the OTUs that were significantly different between the two sample.The following makes a nice ggplot2 summary of the results.
+x = tapply(sigtab$log2FoldChange, sigtab$Phylum, function(x) max(x))
+x = sort(x, TRUE)
+sigtab$Phylum = factor(as.character(sigtab$Phylum), levels=names(x))
+
+# Genus order
+x = tapply(sigtab$log2FoldChange, sigtab$Genus, function(x) max(x))
+x = sort(x, TRUE)
+sigtab$Genus = factor(as.character(sigtab$Genus), levels=names(x))
+
+#plot
+sigtab %>%
+  filter(Genus != "NA") %>%
+  #filter(log2FoldChange > 10) %>%
+  ggplot(aes(y=log2FoldChange, x=Genus, color= log2FoldChange >0)) +
+  geom_point()+
+  scale_color_manual(values = c("TRUE" = "#99CCFF","FALSE" =  "#FF9999")) +
+  theme(axis.text.x = element_text(angle = -90, hjust = 0, vjust=0.5))+
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))
+
+```
+
+## S5: Deseq 50%
+```{r}
+#d. Deseq
+
+ps_agg <- tax_glom(ps, taxrank = "Species")
+
+
+HPLCmod2$tpmbr <- paste(as.character(HPLCmod2$time_point), as.character(HPLCmod2$mbr), sep="-")
+
+# low degradation data frame
+df_fl_HPLC<- HPLCmod2 %>%
+  filter( Atenolol <= 50  | Enalapril <= 50)
+
+# Change column name
+ps_agg@sam_data$time_point <- gsub("Day ", "", ps_agg@sam_data$time_point)
+ps_agg@sam_data$time_point <- as.numeric(ps_agg@sam_data$time_point)
+sample_data(ps_agg)$tpmbr <- paste(as.character(sample_data(ps_agg)$time_point), as.character(sample_data(ps_agg)$mbr), sep="-")
+
+
+#phyloseq low degradation efficiency
+filtered_physeq_l <-subset_samples(ps_agg,tpmbr %in% df_fl_HPLC$tpmbr)
+sample_data(filtered_physeq_l )$deg_ef <- "L"
+
+
+# high degradation data frame
+df_fh_HPLC <- HPLCmod2 %>%
+  filter( Atenolol >= 99 & Enalapril >= 99)
+sample_data(filtered_physeq_h)$deg_ef <- "H"
+
+
+# Merge the two phyloseq
+ps_final_deseq <- merge_phyloseq(filtered_physeq_l, filtered_physeq_h )
+
+
+#start deseq
+diagdds = phyloseq_to_deseq2(ps_final_deseq, ~deg_ef)
+
+# Calculate geometric means prior to estimate size factors
+gm_mean = function(x, na.rm = TRUE){
+    exp(sum(log(x[x > 0]), na.rm = na.rm) / length(x))
+}
+geoMeans = apply(counts(diagdds), 1, gm_mean)
+diagdds = estimateSizeFactors(diagdds, geoMeans = geoMeans)
+diagdds = DESeq(diagdds, test="Wald", fitType="parametric")
+
+ 
+# The following omits the p-values. 
+res = results(diagdds, cooksCutoff = FALSE, contrast =c("deg_ef", "H", "L"))
+alpha = 0.01
+sigtab = res[which(res$padj < alpha), ]
+
+#plot with notmalized count
+plotMA(res, ylim=c(-1,1))
+
+                       
+# Add taxonomic labels for plotting
+sigtab = cbind(as(sigtab, "data.frame"), as(tax_table(ps_final_deseq)[rownames(sigtab), ], "matrix"))
+head(sigtab)
+
+#to check the order
+resultsNames(diagdds)
+ 
+ 
+#Inpsect the OTUs that were significantly different between the two sample.The following makes a nice ggplot2 summary of the results.
+x = tapply(sigtab$log2FoldChange, sigtab$Phylum, function(x) max(x))
+x = sort(x, TRUE)
+sigtab$Phylum = factor(as.character(sigtab$Phylum), levels=names(x))
+
+# Genus order
+x = tapply(sigtab$log2FoldChange, sigtab$Genus, function(x) max(x))
+x = sort(x, TRUE)
+sigtab$Genus = factor(as.character(sigtab$Genus), levels=names(x))
+
+#plot
+sigtab %>%
+  filter(Genus != "NA") %>%
+  #filter(log2FoldChange > 10) %>%
+  ggplot(aes(y=log2FoldChange, x=Genus, color= log2FoldChange >0)) +
+  geom_point()+
+  scale_color_manual(values = c("TRUE" = "#99CCFF","FALSE" =  "#FF9999")) +
+  theme(axis.text.x = element_text(angle = -90, hjust = 0, vjust=0.5))+
+  theme(axis.title = element_text(size=14),
+        axis.text.x = element_text( size=14),
+        axis.text.y = element_text( size=14),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size = 14),
+        strip.text = element_text(size=14))
+
+```
+
+## S6: Flask-Low concentration degradation
+```{r}
+flasks_mil<- read_excel("/Users/francesca.demaria@fhnw.ch/Desktop/Bioinformatic/Metabarcoding/Final_MBRs/2_lowcon.xlsx")
+
+flasks_mil_mod<- flasks_mil %>%
+pivot_longer(!c(Sample, Day, replicate), names_to = "Substrate", values_to = "Degradation")
+
+#function
+stderr <- function(x, na.rm=FALSE) {
+  if (na.rm) x <- na.omit(x)
+  sqrt(var(x)/length(x))}
+
+mil_std <- flasks_mil_mod %>%
+  group_by(replicate, Day, Sample,Substrate) %>%
+  dplyr::summarise(Deg_mean = mean(Degradation), 
+                   Deg_error = stderr(Degradation))
+
+# experimental plot
+ mil_std%>%
+filter (replicate == 1) %>%
+ggplot(aes(Day, Deg_mean, color = Substrate))+
+  geom_line(size=3)+
+  geom_point(size=4) +
+  geom_errorbar(aes(ymin = Deg_mean-Deg_error, ymax = Deg_mean+Deg_error),
+    width = 0.5, 
+    color = "black")+
+theme_bw() +
+  labs(y="Concentration (ug/L)", x="Day", title="Experiment flask degradation" )+
+  scale_colour_brewer(palette="PRGn" )+
+  theme(legend.position = "none")
+
+# control plot
+ mil_std%>%
+filter (replicate == 2) %>%
+ggplot(aes(Day, Deg_mean, color = Substrate))+
+  geom_line(size=3)+
+  geom_point(size=4) +
+  geom_errorbar(aes(ymin = Deg_mean-Deg_error, ymax = Deg_mean+Deg_error),
+    width = 0.5, 
+    color = "black")+
+theme_bw() +
+  labs(y="Concentration (ug/L)", x="Day", title="Control flask degradation" )+
+  scale_colour_brewer(palette="PRGn" )+
+  theme(legend.position = "bottom" )
+
+
+
+
+```
